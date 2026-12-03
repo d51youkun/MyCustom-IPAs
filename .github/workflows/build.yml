@@ -1,0 +1,51 @@
+name: Build IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate --spec project.yml
+      - name: Build (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild build -project YMusic.xcodeproj -scheme YMusic \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -configuration Release -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          rm -rf build/Payload YMusic.ipa
+          mkdir -p build/Payload
+          ditto "build/DerivedData/Build/Products/Release-iphoneos/YMusic.app" "build/Payload/YMusic.app"
+          rm -rf build/Payload/YMusic.app/_CodeSignature build/Payload/YMusic.app/embedded.mobileprovision
+          (cd build && ditto -c -k --keepParent Payload ../YMusic.ipa)
+          ls -lh YMusic.ipa
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YMusic-ipa
+          path: YMusic.ipa
+          if-no-files-found: error
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: YMusic build ${{ github.run_number }}
+          files: YMusic.ipa
+          body: |
+            YMusic iOS移植版の未署名IPA（iPhone/iPad、iOS 17+）。インストール前にいつものサイドロードツールで再署名してください。
+            Commit: ${{ github.sha }}
